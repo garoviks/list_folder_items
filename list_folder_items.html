@@ -454,7 +454,9 @@ function renderPane(side) {
         <td class="col-modified">${it.modified}</td>
       </tr>`;
     } else {
-      html += `<tr class="row-file">
+      const fileName = it.ext ? it.name + '.' + it.ext : it.name;
+      const fullPath = s.path.replace(/\/$/, '') + '/' + fileName;
+      html += `<tr class="row-file" data-path="${esc(fullPath)}">
         <td class="col-name"><span class="icon icon-file">📄</span>${esc(it.name)}</td>
         <td class="col-ext">${esc(it.ext)}</td>
         <td class="col-items"></td>
@@ -470,7 +472,9 @@ function renderPane(side) {
 
   // Attach interaction listeners after render
   wrap.querySelectorAll('tr[data-path]').forEach(tr => {
-    tr.addEventListener('dblclick',    () => navigate(side, tr.dataset.path));
+    tr.addEventListener('dblclick',    () => tr.classList.contains('row-file')
+                                               ? openFile(tr.dataset.path)
+                                               : navigate(side, tr.dataset.path));
     tr.addEventListener('click',       () => { hoveredRow = tr; });
     tr.addEventListener('mouseenter',  () => { hoveredRow = tr; });
     tr.addEventListener('mouseleave',  () => { if (hoveredRow === tr) hoveredRow = null; });
@@ -502,6 +506,21 @@ function esc(s) {
 }
 
 // ── Preview overlay ──────────────────────────────────────────
+
+async function openFile(path) {
+  try {
+    const resp = await fetch('/api/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    });
+    const json = await resp.json();
+    if (!resp.ok) throw new Error(json.error || resp.statusText);
+  } catch (e) {
+    // Success needs no feedback — the application appears. Failure is silent otherwise.
+    alert('Could not open ' + basename(path) + '\n\n' + e.message);
+  }
+}
 
 async function openPreview(tr) {
   const path = tr.dataset.path;
@@ -571,7 +590,9 @@ function renderPreviewBody(items) {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closePreview(); return; }
-  if (e.key === ' ' && hoveredRow && hoveredRow.dataset.path) {
+  // Files now carry data-path too, but Space previews directory contents only.
+  if (e.key === ' ' && hoveredRow && hoveredRow.dataset.path
+      && !hoveredRow.classList.contains('row-file')) {
     e.preventDefault();
     openPreview(hoveredRow);
   }

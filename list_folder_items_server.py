@@ -3,6 +3,8 @@
 
 import json
 import os
+import signal
+import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -82,6 +84,45 @@ def list_dir(path_str: str) -> dict:
     return {"path": str(path), "parent": parent, "items": items}
 
 
+def open_file(path_str: str) -> tuple[int, str]:
+    """Hand a file to the desktop's default application. Returns (status, message).
+
+    Order matters: containment is checked on the *resolved* path, before anything touches
+    the filesystem, so a `..` chain or a symlink cannot walk out of ALLOWED_ROOTS.
+    """
+    try:
+        resolved = Path(path_str).resolve()
+    except (OSError, RuntimeError):  # RuntimeError: symlink loop
+        return 400, "Cannot resolve path"
+
+    if not is_allowed(resolved):
+        return 403, "Path not allowed"
+
+    try:
+        if not resolved.exists():
+            return 404, "File does not exist"
+        if not resolved.is_file():
+            return 400, "Not a regular file"
+    except OSError:
+        # exists()/is_file() raise PermissionError inside an unreadable directory;
+        # they do not return False.
+        return 403, "Cannot inspect path"
+
+    try:
+        subprocess.Popen(
+            ["xdg-open", str(resolved)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,  # survives this server being stopped
+        )
+    except FileNotFoundError:
+        return 500, "xdg-open is not installed"
+    except OSError as e:
+        return 500, f"Could not launch: {e}"
+
+    return 200, f"Opened {resolved.name}"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -122,9 +163,28 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_json(404, {"error": "Not found"})
 
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/open":
+            self.send_json(404, {"error": "Not found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            path_str = json.loads(self.rfile.read(length))["path"]
+        except (ValueError, KeyError, TypeError):
+            self.send_json(400, {"error": "JSON body with a 'path' key required"})
+            return
+        code, message = open_file(path_str)
+        self.send_json(code, {"message": message} if code == 200 else {"error": message})
+
 
 if __name__ == "__main__":
-    server = HTTPServer(("", PORT), Handler)
+    # Launched viewers are never waited on, so let the kernel reap them instead of
+    # accumulating one zombie process per opened file.
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+
+    # Bound to loopback, not every interface: /api/open launches programs, so exposing
+    # this to the LAN would let anyone on the network run a viewer on this machine.
+    server = HTTPServer(("127.0.0.1", PORT), Handler)
     print(f"List Folder Items — http://localhost:{PORT}")
     print(f"  Left:  {SRC_DIR}")
     print(f"  Right: {DEST_DIR}")

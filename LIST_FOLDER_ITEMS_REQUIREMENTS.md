@@ -1,6 +1,6 @@
 # List Folder Items — Requirements
 
-**Current version: v1.0**
+**Current version: v1.2**
 
 ## Overview
 
@@ -42,6 +42,7 @@ List Folder Items is a dual-pane folder browser web app. It displays the content
 ### FR3: Navigation
 
 - **Double-click** a folder or `..` to navigate into it
+- **Double-click** a file to open it in the system's default application (see FR7)
 - Each pane maintains independent navigation history
 - **◀ Back** button: return to previous directory in that pane
 - **▶ Forward** button: go forward after going back
@@ -68,6 +69,27 @@ List Folder Items is a dual-pane folder browser web app. It displays the content
 
 - Server only serves paths within the two allowed roots
 - Requests outside allowed roots return HTTP 403
+- Server binds to `127.0.0.1` only, never `0.0.0.0`. FR7 launches desktop applications, so a
+  LAN-reachable port would let any machine on the network start programs here. The consequence
+  is accepted deliberately: the app is usable only from the machine it runs on.
+
+### FR7: Opening Files
+
+Added in v1.2. This was out of scope for v1.0 — it is the first thing the app does that has an
+effect outside the browser, so it is specified rather than assumed.
+
+- `POST /api/open` with a JSON body `{"path": "..."}` hands the file to the desktop's default
+  application via `xdg-open`
+- The path is fully resolved (symlinks followed) **before** the containment check, so `..` chains
+  and symlinks cannot leave the allowed roots
+- The launcher is invoked with an argument **list**, never a shell string — a filename may
+  legitimately contain shell metacharacters
+- Responses: `200` launched · `400` not a regular file, or unresolvable path · `403` outside the
+  allowed roots, or the path cannot be inspected · `404` does not exist · `500` the launcher
+  itself failed
+- A failed launch returns `500`, never `403` — "the viewer is missing" and "you may not read this"
+  are different answers and must not be merged
+- The viewer is started detached and is not waited on; it outlives the server
 
 ---
 
@@ -91,7 +113,6 @@ List Folder Items is a dual-pane folder browser web app. It displays the content
 ## Out of Scope (v1.0)
 
 - File copy, move, delete, or rename
-- Opening files or launching applications
 - Recursive folder scanning
 - Bookmarks or saved paths
 - Multi-tab or multi-window
@@ -108,5 +129,5 @@ List Folder Items is a dual-pane folder browser web app. It displays the content
 
 ---
 
-**Version**: v1.0
-**Last Updated**: 2026-05-16
+**Version**: v1.2
+**Last Updated**: 2026-09-23
