@@ -3,11 +3,12 @@
 
 import json
 import os
+import shutil
 import signal
 import subprocess
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
 PORT = 8200
 SRC_DIR = "/home/nesha/Downloads/comics_download/"
@@ -84,29 +85,51 @@ def list_dir(path_str: str) -> dict:
     return {"path": str(path), "parent": parent, "items": items}
 
 
-def open_file(path_str: str) -> tuple[int, str]:
-    """Hand a file to the desktop's default application. Returns (status, message).
+def resolve_allowed_file(path_str: str) -> tuple[int, str, Path | None]:
+    """Resolve a path and confirm it is a regular file inside the allowed roots.
 
     Order matters: containment is checked on the *resolved* path, before anything touches
     the filesystem, so a `..` chain or a symlink cannot walk out of ALLOWED_ROOTS.
+
+    Returns (status, message, path). `path` is None unless status is 200. Both /api/open
+    and /api/download go through here, so the two cannot drift apart.
     """
     try:
         resolved = Path(path_str).resolve()
     except (OSError, RuntimeError):  # RuntimeError: symlink loop
-        return 400, "Cannot resolve path"
+        return 400, "Cannot resolve path", None
 
     if not is_allowed(resolved):
-        return 403, "Path not allowed"
+        return 403, "Path not allowed", None
 
     try:
         if not resolved.exists():
-            return 404, "File does not exist"
+            return 404, "File does not exist", None
         if not resolved.is_file():
-            return 400, "Not a regular file"
+            return 400, "Not a regular file", None
     except OSError:
         # exists()/is_file() raise PermissionError inside an unreadable directory;
         # they do not return False.
-        return 403, "Cannot inspect path"
+        return 403, "Cannot inspect path", None
+
+    return 200, "", resolved
+
+
+def content_disposition(name: str) -> str:
+    """Attachment header that survives the quotes, brackets and accents in comic filenames.
+
+    The plain `filename=` is a mangled ASCII fallback for old clients; `filename*=` carries
+    the real UTF-8 name and is what every current browser actually uses.
+    """
+    ascii_name = name.encode("ascii", "replace").decode("ascii").replace('"', "_")
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+
+
+def open_file(path_str: str) -> tuple[int, str]:
+    """Hand a file to the desktop's default application. Returns (status, message)."""
+    code, message, resolved = resolve_allowed_file(path_str)
+    if resolved is None:
+        return code, message
 
     try:
         subprocess.Popen(
@@ -135,6 +158,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_file(self, path_str: str):
+        """Stream a file to the client as an attachment."""
+        code, message, resolved = resolve_allowed_file(path_str)
+        if resolved is None:
+            self.send_json(code, {"error": message})
+            return
+
+        try:
+            size = resolved.stat().st_size
+            handle = resolved.open("rb")
+        except OSError as e:
+            self.send_json(500, {"error": f"Could not read file: {e}"})
+            return
+
+        with handle:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", size)
+            self.send_header("Content-Disposition", content_disposition(resolved.name))
+            self.end_headers()
+            try:
+                # Copied in chunks: comics run to hundreds of MB and must not be
+                # read into memory in one piece.
+                shutil.copyfileobj(handle, self.wfile, 64 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # reader cancelled the download; headers are already sent
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/":
@@ -160,6 +210,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(403, {"error": str(e)})
             except (ValueError, OSError) as e:
                 self.send_json(400, {"error": str(e)})
+        elif parsed.path == "/api/download":
+            path_str = parse_qs(parsed.query).get("path", [None])[0]
+            if not path_str:
+                self.send_json(400, {"error": "path parameter required"})
+                return
+            self.send_file(path_str)
         else:
             self.send_json(404, {"error": "Not found"})
 
@@ -184,7 +240,10 @@ if __name__ == "__main__":
 
     # Bound to loopback, not every interface: /api/open launches programs, so exposing
     # this to the LAN would let anyone on the network run a viewer on this machine.
-    server = HTTPServer(("127.0.0.1", PORT), Handler)
+    #
+    # Threading, because a download streams for as long as the file takes; a single-threaded
+    # server would stop answering /api/list until it finished, freezing the UI mid-download.
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"List Folder Items — http://localhost:{PORT}")
     print(f"  Left:  {SRC_DIR}")
     print(f"  Right: {DEST_DIR}")

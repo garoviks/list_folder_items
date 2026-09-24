@@ -522,6 +522,18 @@ async function openFile(path) {
   }
 }
 
+function downloadFile(path) {
+  // A temporary <a download> rather than fetch(): the browser streams straight to disk
+  // instead of buffering a 500 MB comic in memory, and an error response lands as a
+  // small file rather than navigating away from the app.
+  const a = document.createElement('a');
+  a.href = '/api/download?path=' + encodeURIComponent(path);
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 async function openPreview(tr) {
   const path = tr.dataset.path;
   const overlay = document.getElementById('preview-overlay');
@@ -590,11 +602,21 @@ function renderPreviewBody(items) {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closePreview(); return; }
+  // Hover shortcuts must not fire while typing in a filter box, or every space and
+  // every "d" in a search term would trigger one.
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   // Files now carry data-path too, but Space previews directory contents only.
   if (e.key === ' ' && hoveredRow && hoveredRow.dataset.path
       && !hoveredRow.classList.contains('row-file')) {
     e.preventDefault();
     openPreview(hoveredRow);
+  }
+  // D downloads the hovered file — the way to get a comic onto a remote machine,
+  // since double-click opens it on the server's own screen.
+  if ((e.key === 'd' || e.key === 'D') && hoveredRow
+      && hoveredRow.classList.contains('row-file')) {
+    e.preventDefault();
+    downloadFile(hoveredRow.dataset.path);
   }
 });
 

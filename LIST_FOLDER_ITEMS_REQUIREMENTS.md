@@ -1,6 +1,6 @@
 # List Folder Items — Requirements
 
-**Current version: v1.2**
+**Current version: v1.3**
 
 ## Overview
 
@@ -91,6 +91,24 @@ effect outside the browser, so it is specified rather than assumed.
   are different answers and must not be merged
 - The viewer is started detached and is not waited on; it outlives the server
 
+### FR8: Downloading Files
+
+Added in v1.3, for browsing from another machine over an SSH tunnel. `xdg-open` runs on the
+server, so double-click opens a comic on the *server's* screen — useless from a remote browser.
+Downloading is the remote equivalent.
+
+- `GET /api/download?path=...` streams the file as an attachment
+- Hovering a file row and pressing **D** downloads it. Folders ignore the key
+- Containment is checked by the same routine as FR7 (`resolve_allowed_file`), so the two
+  endpoints cannot drift apart. Same status codes: `400` `403` `404`
+- The file is streamed in 64 KiB chunks, never read into memory whole — comics reach 500 MB
+- `Content-Disposition` carries both a mangled ASCII `filename=` and an RFC 5987 `filename*=`
+  with the real UTF-8 name; comic filenames routinely contain quotes, brackets and accents
+- A reader cancelling mid-download is normal, not an error: the resulting broken pipe is
+  swallowed rather than logged
+- The server is threaded. A single-threaded server would stop answering `/api/list` for the
+  duration of a download, freezing the UI
+
 ---
 
 ## Non-Functional Requirements
@@ -112,7 +130,7 @@ effect outside the browser, so it is specified rather than assumed.
 
 ## Out of Scope (v1.0)
 
-- File copy, move, delete, or rename
+- File copy, move, delete, or rename (download in FR8 is read-only and does not count)
 - Recursive folder scanning
 - Bookmarks or saved paths
 - Multi-tab or multi-window
@@ -123,11 +141,12 @@ effect outside the browser, so it is specified rather than assumed.
 
 ## Constraints
 
-- **Python 3.8+** — standard library only
+- **Python 3.10+** — standard library only. The server uses PEP 604 (`Path | None`) and PEP 585
+  (`tuple[int, str]`) annotations, which are evaluated at import time. Running on 3.11 here.
 - **Local filesystem** — mounted paths only
 - **Browser**: Modern ES6 (Chrome, Firefox, Edge)
 
 ---
 
-**Version**: v1.2
+**Version**: v1.3
 **Last Updated**: 2026-09-23

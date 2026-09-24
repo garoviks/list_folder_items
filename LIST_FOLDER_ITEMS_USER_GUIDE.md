@@ -1,6 +1,6 @@
 # List Folder Items — User Guide
 
-**Current version: v1.1**
+**Current version: v1.2**
 
 ---
 
@@ -52,6 +52,21 @@ Both panes load automatically with the default folders.
 
 ### Back and Forward
 Use the **◀** and **▶** buttons in each pane's toolbar to move through your navigation history. Buttons are greyed out when there is no history in that direction. Each pane has its own independent history.
+
+---
+
+## Opening and Downloading Files
+
+### Open (double-click)
+**Double-click** any file row to open it in your default application — Okular for `.cbz`/`.cbr`.
+
+It always opens **on the media server's screen**, even if you are browsing from another machine.
+
+### Download (D)
+Hover a file row and press **D** to download it under its real filename. Folders ignore the key.
+
+This is what you want when browsing remotely: **double-click opens on the server, D downloads to
+you.** The shortcut is disabled while you are typing in a filter box.
 
 ---
 
@@ -136,6 +151,10 @@ kill -9 <PID>
 
 ## Version History
 
+### v1.2 (2026-09-23)
+- D downloads the hovered file; double-click opens it on the media server's own screen
+- Keyboard shortcuts no longer fire while typing in a filter box
+
 ### v1.1 (2026-05-16)
 - Space key opens folder preview overlay — hover or click a folder, press Space to peek inside
 - Esc or click outside closes the overlay
@@ -151,7 +170,7 @@ kill -9 <PID>
 
 ---
 
-**Version**: v1.1
-**Last Updated**: 2026-05-16
+**Version**: v1.2
+**Last Updated**: 2026-09-23
 **Server**: `list_folder_items_server.py` (port 8200)
 **UI**: `list_folder_items.html`
