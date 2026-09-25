@@ -106,6 +106,12 @@ Downloading is the remote equivalent.
   with the real UTF-8 name; comic filenames routinely contain quotes, brackets and accents
 - A reader cancelling mid-download is normal, not an error: the resulting broken pipe is
   swallowed rather than logged
+- The UI probes with `HEAD` on the same URL before starting the download, and reports a refusal
+  rather than starting it. Without the probe a refused path is saved to disk as a few bytes of
+  error JSON — the reader gets a finished download and a broken comic. `HEAD` goes through the
+  same `resolve_allowed_file`, so it cannot approve what the `GET` would refuse
+- The refusal reason travels in an `X-Error` header, forced to ASCII with CR/LF stripped: a
+  `HEAD` response carries no body, and a filename must not be able to inject a header
 - The server is threaded. A single-threaded server would stop answering `/api/list` for the
   duration of a download, freezing the UI
 

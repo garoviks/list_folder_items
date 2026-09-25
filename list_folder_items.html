@@ -522,12 +522,24 @@ async function openFile(path) {
   }
 }
 
-function downloadFile(path) {
+async function downloadFile(path) {
+  const url = '/api/download?path=' + encodeURIComponent(path);
+
+  // Ask before starting. On a refused path the <a download> below would happily save the
+  // server's error JSON as a tiny file, so the reader would see a finished download and a
+  // broken comic. HEAD runs the same containment check as the GET.
+  try {
+    const probe = await fetch(url, { method: 'HEAD' });
+    if (!probe.ok) throw new Error(probe.headers.get('X-Error') || probe.statusText);
+  } catch (e) {
+    alert('Could not download ' + basename(path) + '\n\n' + e.message);
+    return;
+  }
+
   // A temporary <a download> rather than fetch(): the browser streams straight to disk
-  // instead of buffering a 500 MB comic in memory, and an error response lands as a
-  // small file rather than navigating away from the app.
+  // instead of buffering a 500 MB comic in memory, and nothing navigates away from the app.
   const a = document.createElement('a');
-  a.href = '/api/download?path=' + encodeURIComponent(path);
+  a.href = url;
   a.download = '';
   document.body.appendChild(a);
   a.click();

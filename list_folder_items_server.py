@@ -185,6 +185,57 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass  # reader cancelled the download; headers are already sent
 
+    def send_head_only(self, code: int, message: str):
+        """Headers-only reply. A HEAD response must not carry a body, so the reason travels
+        in a header instead of the usual JSON.
+
+        The message is forced to ASCII with CR/LF stripped: one caller interpolates an
+        OSError that can contain a filename, and a filename must not be able to inject a
+        header.
+        """
+        safe = message.encode("ascii", "replace").decode("ascii")
+        safe = safe.replace("\r", " ").replace("\n", " ")
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.send_header("X-Error", safe)
+        self.end_headers()
+
+    def do_HEAD(self):
+        """Status-only probe for /api/download.
+
+        The UI asks before it starts a download. A bare `<a download>` on a refused path
+        saves the error JSON to disk as a tiny file, so the reader sees a completed
+        download and a broken comic. This runs the same resolve_allowed_file() as the GET,
+        so the probe cannot approve what the GET would refuse.
+        """
+        parsed = urlparse(self.path)
+        if parsed.path != "/api/download":
+            self.send_head_only(404, "Not found")
+            return
+
+        path_str = parse_qs(parsed.query).get("path", [None])[0]
+        if not path_str:
+            self.send_head_only(400, "path parameter required")
+            return
+
+        code, message, resolved = resolve_allowed_file(path_str)
+        if resolved is None:
+            self.send_head_only(code, message)
+            return
+
+        try:
+            size = resolved.stat().st_size
+        except OSError as e:
+            self.send_head_only(500, f"Could not read file: {e}")
+            return
+
+        # The headers the GET would send, without the body.
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", size)
+        self.send_header("Content-Disposition", content_disposition(resolved.name))
+        self.end_headers()
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/":

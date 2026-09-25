@@ -135,6 +135,10 @@ To change the starting folder, navigate using double-click and the back/forward 
 - The path you navigated to is outside the allowed roots
 - Restart and stay within the default folder trees
 
+**"Could not download …" popup**
+- The file was refused, and the reason is in the popup — moved, deleted, or outside the allowed
+  folders. Nothing was saved. A download that starts is a download that will finish
+
 **Items column shows `?`**
 - The subfolder exists but its contents cannot be read (permission denied)
 
