@@ -1,0 +1,131 @@
+<title>Comic Duplicates</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: sticky control bar over a stack of duplicate groups; red = delete, green = keep. */
+:root{--bg:#f6f6f3;--card:#ffffff;--ink:#1d1d1b;--mute:#63635e;--line:#d8d8d2;--accent:#1f5fd1;--accent-ink:#ffffff;--del:#a82a1e;--delbg:#fbe9e6;--keep:#0a6b43;--keepbg:#e4f3ea;--warn:#8f4a05;--warnbg:#fdeec9;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151514;--card:#1f1f1d;--ink:#ecece8;--mute:#a3a39c;--line:#3b3b37;--accent:#7aaeff;--accent-ink:#0b1b33;--del:#ff9a8f;--delbg:#3a1f1b;--keep:#79dca3;--keepbg:#173226;--warn:#ffc46b;--warnbg:#3c2d11;--bad:#ff7a6e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#151514;--card:#1f1f1d;--ink:#ecece8;--mute:#a3a39c;--line:#3b3b37;--accent:#7aaeff;--accent-ink:#0b1b33;--del:#ff9a8f;--delbg:#3a1f1b;--keep:#79dca3;--keepbg:#173226;--warn:#ffc46b;--warnbg:#3c2d11;--bad:#ff7a6e;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 120px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.wrap{max-width:1000px;margin:0 auto}
+h1{font-size:1.35rem;margin:18px 0 4px;text-wrap:balance}
+.sub{color:var(--mute);margin:0 0 12px;overflow-wrap:anywhere;max-width:65ch}
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0}
+.total{font-weight:700;font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+button{font:inherit;padding:6px 10px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+input[type=text],textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+.group{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+.group h2{font-size:1rem;margin:0 0 8px;overflow-wrap:anywhere}
+.pill{display:inline-block;font-size:.75rem;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);margin-left:6px;vertical-align:middle}
+.pill.ident{color:var(--keep);background:var(--keepbg);border-color:transparent}
+.pill.warn{color:var(--warn);background:var(--warnbg);border-color:transparent}
+.file{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:start;padding:6px 8px;border-radius:8px;margin:4px 0;background:var(--keepbg);cursor:pointer}
+.file.del{background:var(--delbg)}
+.file input{margin-top:3px;width:18px;height:18px}
+.path{overflow-wrap:anywhere}
+.size{white-space:nowrap;color:var(--mute);font-variant-numeric:tabular-nums}
+.tag{font-size:.75rem;font-weight:700;letter-spacing:.06em}
+.file.del .tag{color:var(--del)}.file:not(.del) .tag{color:var(--keep)}
+.gbtn{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 6px}
+.gbtn button{font-size:.85rem;padding:4px 8px}
+#out{display:none;margin-top:12px}
+#badge{position:fixed;right:max(8px,env(safe-area-inset-right,0px));bottom:max(8px,env(safe-area-inset-bottom,0px));background:var(--bad);color:#fff;border-radius:8px;padding:4px 10px;font-size:.8rem;z-index:20;display:none}
+.layout-problem{outline:2px solid red!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<div class="wrap">
+  <h1>Comic duplicates</h1>
+  <p class="sub" id="sub"></p>
+  <div class="bar">
+    <div class="total" id="total"></div>
+    <div class="row">
+      <input type="text" id="filter" placeholder="Filter by name" style="max-width:260px">
+      <button id="selAll">Select all suggested</button>
+      <button id="deselAll">Deselect all</button>
+      <button id="allButFirst">Tick all but the first (everywhere)</button>
+      <button class="primary" id="copyBtn">Copy my selections</button>
+    </div>
+  </div>
+  <div id="out"><p>Select all of this text and paste it back to Claude:</p><textarea id="outText" rows="10" readonly></textarea></div>
+  <div id="groups"></div>
+</div>
+<div id="badge"></div>
+<script>
+/*DATA*/
+const $ = s => document.querySelector(s);
+const fmt = b => b >= 1e9 ? (b/1e9).toFixed(2)+' GB' : (b/1e6).toFixed(1)+' MB';
+const state = DATA.groups.map(g => ({files: g.files.map(f => f.tick), comment: ''}));
+$('#sub').textContent = DATA.scanned + ' comic files scanned in ' + DATA.base + '. The bigger file of each group is pre-ticked as the suggested delete (red). Nothing is deleted here: copy the selections and paste them back, and the files get a _ prefix for you to delete.';
+
+function render(){
+  const root = $('#groups'); root.innerHTML = '';
+  const q = $('#filter').value.toLowerCase();
+  DATA.groups.forEach((g, gi) => {
+    if (q && !(g.title.includes(q) || g.files.some(f => f.rel.toLowerCase().includes(q)))) return;
+    const st = state[gi];
+    const div = document.createElement('div'); div.className = 'group';
+    const h2 = document.createElement('h2'); h2.textContent = g.title; div.appendChild(h2);
+    const pill = document.createElement('span'); pill.className = 'pill' + (g.kind === 'identical' ? ' ident' : ''); pill.textContent = g.kind === 'identical' ? 'identical content' : 'same issue, different release';
+    h2.appendChild(pill);
+    if (st.files.every(Boolean)){ const w = document.createElement('span'); w.className = 'pill warn'; w.textContent = 'all ticked: no copy would remain'; h2.appendChild(w); }
+    g.files.forEach((f, fi) => {
+      const row = document.createElement('label'); row.className = 'file' + (st.files[fi] ? ' del' : '');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = st.files[fi];
+      cb.addEventListener('change', () => { st.files[fi] = cb.checked; render(); });
+      const mid = document.createElement('div');
+      const tag = document.createElement('div'); tag.className = 'tag'; tag.textContent = st.files[fi] ? 'DELETE' : 'KEEP';
+      const path = document.createElement('div'); path.className = 'path'; path.textContent = f.rel;
+      mid.append(tag, path);
+      const sz = document.createElement('div'); sz.className = 'size'; sz.textContent = fmt(f.size);
+      row.append(cb, mid, sz); div.appendChild(row);
+    });
+    const gb = document.createElement('div'); gb.className = 'gbtn';
+    [['Tick all but smallest', () => { const m = Math.min(...g.files.map(f => f.size)); let kept = false; st.files = g.files.map(f => { if (!kept && f.size === m){ kept = true; return false; } return true; }); }],
+     ['Tick all but first', () => { st.files = g.files.map((f, i) => i !== 0); }],
+     ['Tick all but last', () => { st.files = g.files.map((f, i) => i !== g.files.length - 1); }],
+     ['Deselect all', () => { st.files = g.files.map(() => false); }]
+    ].forEach(([label, fn]) => { const b = document.createElement('button'); b.textContent = label; b.addEventListener('click', () => { fn(); render(); }); gb.appendChild(b); });
+    div.appendChild(gb);
+    const c = document.createElement('input'); c.type = 'text'; c.id = 'cm' + gi; c.placeholder = 'Comment on this group (optional)'; c.value = st.comment;
+    c.addEventListener('input', () => { st.comment = c.value; });
+    div.appendChild(c);
+    root.appendChild(div);
+  });
+  totals(); layoutCheck();
+}
+function totals(){
+  let n = 0, b = 0, risk = 0;
+  DATA.groups.forEach((g, gi) => { g.files.forEach((f, fi) => { if (state[gi].files[fi]){ n++; b += f.size; } }); if (state[gi].files.every(Boolean)) risk++; });
+  $('#total').textContent = n + ' files ticked, ' + fmt(b) + ' to free, in ' + DATA.groups.length + ' groups' + (risk ? ' | ' + risk + ' group(s) have every copy ticked' : '');
+}
+$('#selAll').onclick = () => { DATA.groups.forEach((g, gi) => state[gi].files = g.files.map(f => f.tick)); render(); };
+$('#deselAll').onclick = () => { DATA.groups.forEach((g, gi) => state[gi].files = g.files.map(() => false)); render(); };
+$('#allButFirst').onclick = () => { DATA.groups.forEach((g, gi) => state[gi].files = g.files.map((f, i) => i !== 0)); render(); };
+$('#filter').addEventListener('input', render);
+$('#copyBtn').onclick = () => {
+  const lines = [];
+  DATA.groups.forEach((g, gi) => {
+    if (state[gi].files.some(Boolean) || state[gi].comment){
+      lines.push('# ' + g.title + (state[gi].comment ? '  | comment: ' + state[gi].comment : ''));
+      g.files.forEach((f, fi) => lines.push((state[gi].files[fi] ? 'DELETE\t' : 'KEEP\t') + f.rel));
+    }
+  });
+  const text = 'Base: ' + DATA.base + '\n' + lines.join('\n');
+  $('#out').style.display = 'block'; $('#outText').value = text; $('#outText').select();
+  try { if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {}); } catch (e) {}
+};
+function layoutCheck(){
+  let bad = 0;
+  document.querySelectorAll('.layout-problem').forEach(e => e.classList.remove('layout-problem'));
+  document.querySelectorAll('.wrap *').forEach(e => {
+    if ((e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).overflowX !== 'visible') || e.getBoundingClientRect().right > innerWidth + 2){ e.classList.add('layout-problem'); bad++; }
+  });
+  const bd = $('#badge'); bd.style.display = bad ? 'block' : 'none'; bd.textContent = bad + ' layout problems';
+}
+window.addEventListener('load', layoutCheck); window.addEventListener('resize', layoutCheck);
+render();
+</script>
